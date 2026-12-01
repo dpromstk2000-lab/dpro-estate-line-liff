@@ -1,0 +1,247 @@
+name: DPRO ESTATE connected owner calendar R1
+'on':
+  workflow_dispatch: {}
+  push:
+    branches:
+    - main
+    paths:
+    - .github/workflows/dpro-estate-connected-owner-calendar-r1.yml
+permissions:
+  contents: write
+concurrency:
+  group: estate-connected-owner-calendar-r1
+  cancel-in-progress: false
+jobs:
+  patch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: main
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - uses: actions/setup-node@v4
+      with:
+        node-version: '22'
+    - name: Install browser QA
+      run: |
+        python -m pip install playwright==1.52.0
+        python -m playwright install --with-deps chromium
+    - name: Patch exact baseline and run isolated QA
+      shell: bash
+      run: |
+        set -euo pipefail
+        mkdir -p "$RUNNER_TEMP/estate-r1"
+        cat > "$RUNNER_TEMP/estate-r1/calendar.js" <<'ESTATE_R1_EOF'
+            // ESTATE connected owner calendar R1: reuse existing authenticated API and actions.
+            const estateCal={mode:'month',date:todayYmd(),counts:null,rows:[],seq:0,daySeq:0,selected:'',busy:false};
+            function estateCalendarRange(date,mode){
+              const d=new Date(date+'T00:00:00Z');
+              if(mode==='day')return [date,date];
+              if(mode==='week'){const first=addDays(date,-d.getUTCDay());return [first,addDays(first,6)];}
+              const first=date.slice(0,7)+'-01',start=addDays(first,-new Date(first+'T00:00:00Z').getUTCDay());return [start,addDays(start,41)];
+            }
+            function estateCalendarMove(n){
+              if(estateCal.mode==='month'){const d=new Date(estateCal.date.slice(0,7)+'-01T00:00:00Z');d.setUTCMonth(d.getUTCMonth()+n);estateCal.date=d.toISOString().slice(0,10);}
+              else estateCal.date=addDays(estateCal.date,n*(estateCal.mode==='week'?7:1));
+              return estateLoadCalendar();
+            }
+            function estateCalendarMode(v){if(!['month','week','day'].includes(v))return;estateCal.mode=v;return estateLoadCalendar();}
+            function estateCalendarToday(){estateCal.date=todayYmd();return estateLoadCalendar();}
+            function estateClearCalendar(){estateCal.seq++;estateCal.daySeq++;estateCal.rows=[];estateCal.counts=null;estateCal.selected='';estateCal.busy=false;$('estateCalGrid').replaceChildren();$('estateCalStatus').textContent='管理コードを確認してください。';$('estateCalDetails').replaceChildren();}
+            function estateRenderCalendar(){
+              const [from,to]=estateCalendarRange(estateCal.date,estateCal.mode),grid=$('estateCalGrid');grid.replaceChildren();grid.classList.toggle('single',estateCal.mode==='day');
+              $('estateCalMode').value=estateCal.mode;$('estateCalTitle').textContent=estateCal.mode==='month'?estateCal.date.slice(0,4)+'年'+Number(estateCal.date.slice(5,7))+'月':formatDate(from)+(from===to?'':' ～ '+formatDate(to));
+              if(estateCal.mode!=='day')for(const w of ['日','月','火','水','木','金','土']){const e=document.createElement('div');e.className='estate-cal-weekday';e.textContent=w;grid.append(e);}
+              for(let d=from;d<=to;d=addDays(d,1)){
+                const b=document.createElement('button');b.type='button';b.className='estate-cal-cell';b.dataset.date=d;b.classList.toggle('outside',estateCal.mode==='month'&&d.slice(0,7)!==estateCal.date.slice(0,7));b.classList.toggle('current',d===todayYmd());b.classList.toggle('selected',d===estateCal.selected);
+                b.setAttribute('aria-pressed',String(d===estateCal.selected));b.disabled=!estateCal.counts||!state.authenticated||estateCal.busy;
+                const label=document.createElement('strong'),count=document.createElement('span');label.textContent=estateCal.mode==='month'?String(Number(d.slice(8))):formatDate(d);count.textContent=estateCal.counts?estateCal.counts[d]+'件':'—';b.append(label,count);b.setAttribute('aria-label',formatDate(d)+' '+count.textContent);b.addEventListener('click',()=>estateOpenDay(d));grid.append(b);
+              }
+            }
+            function estateValidCounts(data,from,to){
+              if(data?.ok!==true||data.calendar_version!=='ESTATE-CALENDAR-R1-20261201'||data.date_from!==from||data.date_to!==to||!data.counts||typeof data.counts!=='object'||Array.isArray(data.counts))return false;
+              const dates=[];for(let d=from;d<=to;d=addDays(d,1))dates.push(d);
+              return Object.keys(data.counts).length===dates.length&&dates.every(d=>Object.hasOwn(data.counts,d)&&Number.isSafeInteger(data.counts[d])&&data.counts[d]>=0)&&Number.isSafeInteger(data.total)&&dates.reduce((a,d)=>a+data.counts[d],0)===data.total;
+            }
+            async function estateLoadCalendar(){
+              if(!isAuthenticated()){estateClearCalendar();return;}
+              const seq=++estateCal.seq;estateCal.daySeq++;estateCal.counts=null;estateCal.selected='';estateCal.rows=[];estateCal.busy=true;$('estateCalDetails').replaceChildren();$('estateCalStatus').textContent='予約件数を取得中…';estateRenderCalendar();
+              const [from,to]=estateCalendarRange(estateCal.date,estateCal.mode);
+              try{const data=await api('/api/admin/calendar-counts',{query:{date_from:from,date_to:to,shop_code:CONFIG.shopCode}});if(seq!==estateCal.seq||!state.authenticated)return;if(!estateValidCounts(data,from,to))throw new Error('件数応答の整合性エラー');estateCal.counts=data.counts;$('estateCalStatus').textContent='表示期間の内見予約 '+data.total+'件（キャンセル除外）';}
+              catch(e){if(seq!==estateCal.seq||!state.authenticated)return;$('estateCalStatus').textContent='予約件数を取得できません。更新して再試行してください。';}
+              finally{if(seq===estateCal.seq&&state.authenticated){estateCal.busy=false;estateRenderCalendar();}}
+              if(seq===estateCal.seq&&estateCal.mode==='day'&&estateCal.counts&&state.authenticated)await estateOpenDay(estateCal.date);
+            }
+            async function estateOpenDay(date){
+              if(!state.authenticated||!estateCal.counts||!Object.hasOwn(estateCal.counts,date))return;
+              const seq=++estateCal.daySeq;estateCal.selected=date;estateCal.rows=[];estateRenderCalendar();$('estateCalDetails').textContent='内見予定を取得中…';
+              try{const data=await api('/api/admin/reservations',{query:{date,limit:200,shop_code:CONFIG.shopCode}});if(seq!==estateCal.daySeq||!state.authenticated)return;
+                if(!Array.isArray(data.reservations)||data.reservations.some(r=>!r||r.reservation_date!==date||!/^[-_a-zA-Z0-9]+$/.test(String(r.id||''))))throw new Error('日付の整合性エラー');
+                estateCal.rows=data.reservations;const active=estateCal.rows.filter(r=>r.status!=='キャンセル');const h=document.createElement('h3');h.textContent=formatDate(date)+' の内見予定';const p=document.createElement('p');p.className='card-sub';p.textContent='取得 '+active.length+'件 / 集計 '+estateCal.counts[date]+'件（キャンセル除外）'+(estateCal.rows.length>=200?'。一覧は最大200件です。':'');if(active.length!==estateCal.counts[date])p.textContent+='。件数に差があるため再取得してください。';
+                const list=document.createElement('div');list.className='list';list.innerHTML=active.length?active.map(r=>reservationCardHtml(r,false)).join(''):(estateCal.counts[date]===0?'<div class="empty">該当する内見予定はありません。</div>':'<div class="empty">表示できる予約がありません。件数を再確認してください。</div>');$('estateCalDetails').replaceChildren(h,p,list);}
+              catch(e){if(seq!==estateCal.daySeq||!state.authenticated)return;estateCal.rows=[];$('estateCalDetails').textContent='内見予定を取得できません。日付を再選択してください。';}
+            }
+            async function estateDashboardLink(target){
+              if(!isAuthenticated())return;
+              if(target==='today'||target==='tomorrow'){estateCal.mode='day';estateCal.date=addDays(todayYmd(),target==='today'?0:1);await openPanel('calendar');}
+              else if(target==='followups'){location.href=$('followupLink').href;}
+              else if(target==='properties'){await openPanel('properties');}
+            }
+        ESTATE_R1_EOF
+        cat > "$RUNNER_TEMP/estate-r1/patch.py" <<'ESTATE_R1_EOF'
+        from pathlib import Path
+        import re, hashlib
+        BASE='196ee9fc952de747243c179535505ec407212e18'
+        p=Path('owner.html');raw=p.read_bytes()
+        assert hashlib.sha1(b'blob '+str(len(raw)).encode()+b'\0'+raw).hexdigest()==BASE,'STOP: owner.html changed; review latest source before patch'
+        s=raw.decode('utf-8')
+        def one(a,b):
+         global s
+         assert s.count(a)==1,('unexpected anchor',a[:100],s.count(a))
+         s=s.replace(a,b,1)
+        assert 'ESTATE-CONNECTED-OWNER-CALENDAR-R1-20261201' not in s
+        one('</aside>','''      <div class="nav-group"><a class="nav-link" id="estateGuideLink" href="owner-demo.html?view=guide">操作ガイド（公開DEMO）</a></div>
+            </aside>''')
+        old='        <button class="nav-btn" data-panel-button="customers" onclick="openPanel(\'customers\')">顧客カルテ</button>'
+        one(old,'''        <button class="nav-btn" data-panel-button="calendar" onclick="openPanel('calendar')">内見カレンダー</button>
+        '''+old)
+        one('<main class="content">','''<main class="content">
+                <div id="estateBackArea" class="estate-back" hidden><button class="btn light" type="button" onclick="openPanel('today')">← 今日やることへ戻る</button></div>''')
+        old='<section class="panel" data-panel="reservations">'
+        one(old,'''<section class="panel" data-panel="calendar">
+                  <section class="card"><div class="card-head"><div><h2 class="card-title">内見カレンダー</h2><p class="card-sub">日付を押すと、その日の内見予定を確認・操作できます。</p></div></div>
+                  <div class="card-body"><div class="estate-cal-toolbar"><button class="btn light" type="button" onclick="estateCalendarMove(-1)">前へ</button><button class="btn light" type="button" onclick="estateCalendarToday()">今日</button><button class="btn light" type="button" onclick="estateCalendarMove(1)">次へ</button><select class="select" id="estateCalMode" aria-label="カレンダー表示形式" onchange="estateCalendarMode(this.value)"><option value="month">月間</option><option value="week">週間</option><option value="day">日別</option></select><button class="btn secondary" type="button" onclick="estateLoadCalendar()">更新</button></div><h3 id="estateCalTitle"></h3><p class="card-sub" id="estateCalStatus" role="status">管理コードを確認してください。</p><div class="estate-cal-grid" id="estateCalGrid"></div><div id="estateCalDetails" class="estate-cal-details" aria-live="polite"></div></div></section>
+                </section>
+                '''+old)
+        one("      reservations:['内見予約','予約ステータスと内見後フォローを管理します。'],","      calendar:['内見カレンダー','内見予約を月間・週間・日別で確認します。'],\n      reservations:['内見予約','予約ステータスと内見後フォローを管理します。'],")
+        one("      localStorage.setItem(PANEL_KEY,name); closeSidebar();","      localStorage.setItem(PANEL_KEY,name); closeSidebar();\n      $('estateBackArea').hidden=name==='today';\n      if(name==='calendar'&&!load)estateRenderCalendar();")
+        one("      if(name==='today'&&!state.loaded.dashboard)await loadDashboard();","      if(name==='today'&&!state.loaded.dashboard)await loadDashboard();\n      if(name==='calendar')await estateLoadCalendar();")
+        one("        await loadDashboard();\n        if(!silent)","        await loadDashboard();\n        if(document.querySelector('[data-panel=\"calendar\"].active'))await estateLoadCalendar();\n        if(!silent)")
+        one("      localStorage.removeItem(STORAGE_KEY); state.adminCode=''; state.authenticated=false; $('adminCodeInput').value='';","      localStorage.removeItem(STORAGE_KEY); state.adminCode=''; state.authenticated=false; $('adminCodeInput').value=''; estateClearCalendar();")
+        one("    function findReservation(id){ return state.reservations.find(r=>String(r.id)===String(id)); }","    function findReservation(id){ return estateCal.rows.find(r=>String(r.id)===String(id))||state.reservations.find(r=>String(r.id)===String(id)); }")
+        one("state.reservations.map(r=>`<option value=\"${escapeAttr(r.id)}\">","Array.from(new Map([...state.reservations,...estateCal.rows].map(r=>[String(r.id),r])).values()).map(r=>`<option value=\"${escapeAttr(r.id)}\">")
+        one("      if(state.loaded.reservations)await loadReservations(false);\n    }\n    async function createFollowupFromReservation", "      if(state.loaded.reservations)await loadReservations(false);\n      if(document.querySelector('[data-panel=\"calendar\"].active')){const selected=estateCal.selected;await estateLoadCalendar();if(selected&&estateCal.mode!=='day'&&estateCal.counts)await estateOpenDay(selected);}\n    }\n    async function createFollowupFromReservation")
+        # Existing KPI containers become accessible buttons. Do not alter values or other cards.
+        for cls,label,target in [(' today','本日の内見','today'),('','明日の予定','tomorrow'),(' warn','本日対応の追客','followups'),(' danger','空室確認','properties')]:
+         pat=r'<div class="kpi-box'+re.escape(cls)+r'"><strong>([^<]*)</strong><span>'+re.escape(label)+r'</span></div>'
+         s,n=re.subn(pat,lambda m:f'<button type="button" class="kpi-box{cls} estate-kpi" onclick="estateDashboardLink(\'{target}\')"><strong>{m[1]}</strong><span>{label}</span></button>',s)
+         assert n==2,(label,n)
+        # Real API owner should not be presented as an isolated public demo. Explicit old demo URL redirects only.
+        one('<small>PUBLIC OPERATION DEMO</small>','<small>CONNECTED OWNER / 実API接続型</small>')
+        one('<strong>架空データで実際の業務画面を体験できます</strong>','<strong>店舗データに接続する管理画面です</strong>')
+        one('<span>機能・導入効果・料金を読む公式製品紹介ページとは別の操作画面です。</span>','<span>体験だけの場合は、独立した公開DEMOをご利用ください。</span>')
+        one('<a href="https://dpro-shop.com/systems/estate">公式の機能説明を見る</a>','<a href="owner-demo.html">架空データの公開DEMOへ</a>')
+        one('      const saved = localStorage.getItem(STORAGE_KEY) || \'\';',"      if(new URLSearchParams(location.search).get('demo')==='1'){location.replace('owner-demo.html?view=today');return;}\n      const saved = localStorage.getItem(STORAGE_KEY) || '';")
+        one('<title>DPRO 不動産・賃貸内見 LINE｜公開操作デモ・オーナー管理</title>','<title>DPRO 不動産・賃貸内見 LINE｜実API接続型オーナー管理</title>')
+        one('<strong>オーナー管理 操作デモ</strong>','<strong>オーナー管理</strong>')
+        # Remove floating guide, preserve all existing scripts and other links.
+        one('<a class="dpro-chat-b-guide-link" data-dpro-chat-b-guide href="guide-center.html" aria-label="操作ガイドを開く">操作ガイド</a>','')
+        css='''<style id="estate-connected-calendar-r1">
+        .estate-back{margin-bottom:14px}.estate-back[hidden]{display:none!important}.estate-kpi{font:inherit;text-align:left;cursor:pointer;min-width:0;overflow-wrap:anywhere;color:inherit}.estate-kpi strong{overflow-wrap:anywhere;line-height:1.2}.estate-kpi:hover,.estate-kpi:focus-visible{outline:2px solid #168268;outline-offset:2px}.estate-cal-toolbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.estate-cal-toolbar .select{width:auto;min-width:94px}.estate-cal-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px;margin:12px 0}.estate-cal-grid.single{grid-template-columns:1fr}.estate-cal-weekday{text-align:center;font-weight:800;font-size:13px;color:#59706a}.estate-cal-cell{display:flex;flex-direction:column;align-items:flex-start;justify-content:space-between;gap:5px;min-width:0;min-height:76px;border:1px solid #d4e3dc;background:#fff;border-radius:10px;padding:10px;color:#17352c;cursor:pointer;overflow-wrap:anywhere}.estate-cal-cell span{font-size:14px;font-weight:800;color:#126b51}.estate-cal-cell.outside{background:#edf2ef}.estate-cal-cell.current{border:2px solid #218664}.estate-cal-cell.selected{background:#ddf4e9;outline:2px solid #218664}.estate-cal-cell:disabled{cursor:default;opacity:.7}.estate-cal-details{margin-top:18px}.sidebar{overflow-y:auto;overscroll-behavior:contain}.dpro-chat-b-guide-link{display:none!important}@media(max-width:560px){.estate-cal-grid{gap:3px}.estate-cal-cell{padding:5px 3px;min-height:64px}.estate-cal-cell span{font-size:11px}.estate-cal-cell strong{font-size:12px}.estate-cal-toolbar .btn{padding:8px 10px}}
+        </style>'''
+        one('</head>',css+'\n</head>')
+        one('  </script>\n  <script src="tutorial.js?v=estate-tutorial-r3"></script>',Path('calendar.js').read_text()+'\n  </script>\n  <script src="tutorial.js?v=estate-tutorial-r3"></script>')
+        one('  <!-- DPRO ESTATE NEXT-10 / owner.html -->','  <!-- DPRO ESTATE NEXT-10 / owner.html / ESTATE-CONNECTED-OWNER-CALENDAR-R1-20261201 -->')
+        assert s.count('data-panel="calendar"')>=1 and s.count('id="estateGuideLink"')==1
+        p.write_text(s,encoding='utf-8',newline='\n')
+        print('PASS: exact Git blob, scoped owner patch, existing operations preserved')
+        ESTATE_R1_EOF
+        cat > "$RUNNER_TEMP/estate-r1/test-calendar.cjs" <<'ESTATE_R1_EOF'
+        const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
+        const s=fs.readFileSync('calendar.js','utf8');let n=0;const test=(name,fn)=>{fn();console.log('PASS '+name);n++};
+        const c=vm.createContext({todayYmd:()=> '2026-12-01',addDays:(date,n)=>{let d=new Date(date+'T00:00:00Z');d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10)}});vm.runInContext(s,c);const ev=x=>vm.runInContext(x,c);const range=(d,m)=>JSON.stringify(ev(`estateCalendarRange('${d}','${m}')`));
+        test('month 42 days',()=>assert.equal(range('2026-12-01','month'),'["2026-11-29","2027-01-09"]'));
+        test('week across year',()=>assert.equal(range('2027-01-01','week'),'["2026-12-27","2027-01-02"]'));
+        test('day',()=>assert.equal(range('2026-12-01','day'),'["2026-12-01","2026-12-01"]'));
+        test('leap year',()=>assert.equal(range('2028-02-29','month'),'["2028-01-30","2028-03-11"]'));
+        const d={ok:true,calendar_version:'ESTATE-CALENDAR-R1-20261201',date_from:'2026-12-01',date_to:'2026-12-02',counts:{'2026-12-01':1,'2026-12-02':0},total:1};const ok=x=>ev(`estateValidCounts(${JSON.stringify(x)},'2026-12-01','2026-12-02')`);
+        test('valid counts',()=>assert.equal(ok(d),true));test('wrong version',()=>assert.equal(ok({...d,calendar_version:'old'}),false));test('wrong range',()=>assert.equal(ok({...d,date_to:'2026-12-03'}),false));test('wrong total',()=>assert.equal(ok({...d,total:2}),false));test('missing date',()=>assert.equal(ok({...d,counts:{'2026-12-01':1}}),false));test('negative count',()=>assert.equal(ok({...d,counts:{'2026-12-01':2,'2026-12-02':-1}}),false));test('extra date',()=>assert.equal(ok({...d,counts:{...d.counts,'2026-12-03':0}}),false));test('string count',()=>assert.equal(ok({...d,counts:{'2026-12-01':'1','2026-12-02':0}}),false));test('error response',()=>assert.equal(ok({...d,ok:false}),false));console.log(`RESULT ${n}/${n} PASS`);
+        ESTATE_R1_EOF
+        cat > "$RUNNER_TEMP/estate-r1/qa.py" <<'ESTATE_R1_EOF'
+        from pathlib import Path
+        from datetime import date,timedelta
+        from urllib.parse import urlparse,parse_qs
+        from playwright.sync_api import sync_playwright
+        from http.server import ThreadingHTTPServer,SimpleHTTPRequestHandler
+        import threading,re,subprocess,json
+        from html.parser import HTMLParser
+        class Parser(HTMLParser):
+         def __init__(self):super().__init__();self.ids=[]
+         def handle_starttag(self,t,a):self.ids.extend(v for k,v in a if k=='id')
+        s=Path('owner.html').read_text();p=Parser();p.feed(s);assert len(p.ids)==len(set(p.ids)), 'duplicate HTML ids'
+        for i,m in enumerate(re.finditer(r'<script\b([^>]*)>([\s\S]*?)</script>',s)):
+         if 'src=' not in m[1] and m[2].strip():
+          f=Path(f'inline-{i}.js');f.write_text(m[2]);subprocess.run(['node','--check',str(f)],check=True);f.unlink()
+        assert 'owner-demo.html?view=guide' in s and 'data-dpro-chat-b-guide href=' not in s
+        assert all(x in s for x in ['/api/admin/reservations','/api/admin/customers','/api/admin/properties','/api/admin/followups','saveCaseDialog','saveVacancyDialog','copyCurrentMessage'])
+        class Quiet(SimpleHTTPRequestHandler):
+         def log_message(self,*args):pass
+        server=ThreadingHTTPServer(('127.0.0.1',0),Quiet);threading.Thread(target=server.serve_forever,daemon=True).start();base=f'http://127.0.0.1:{server.server_port}'
+        with sync_playwright() as pw:
+         browser=pw.chromium.launch(headless=True,args=['--no-sandbox'])
+         for width,height in [(1440,900),(820,1180),(390,844)]:
+          ctx=browser.new_context(viewport={'width':width,'height':height},timezone_id='Asia/Tokyo');page=ctx.new_page();errors=[];requests=[];flags={'fail':False}
+          page.on('pageerror',lambda e:errors.append(str(e)))
+          def route(r):
+           u=urlparse(r.request.url)
+           if u.hostname=='127.0.0.1':return r.continue_()
+           h={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'*','Access-Control-Allow-Methods':'GET,POST,PATCH,OPTIONS','Content-Type':'application/json'}
+           if r.request.method=='OPTIONS':return r.fulfill(status=204,headers=h,body='')
+           if '/api/' not in u.path:return r.abort()
+           path='/api/'+u.path.split('/api/',1)[1];q=parse_qs(u.query);requests.append((r.request.method,path,q));assert r.request.headers.get('x-admin-code')=='1234'
+           if path=='/api/admin/login': d={'ok':True};status=200
+           elif path=='/api/admin/dashboard':
+            today=page_today[0];d={'ok':True,'shop':{'shop_name':'QA 架空店舗'},'today':today,'tomorrow':str(date.fromisoformat(today)+timedelta(days=1)),'counts':{'today_reservations':1,'tomorrow_reservations':1,'due_followups':0,'need_check_properties':0},'today_reservations':[],'due_followups':[],'need_check_properties':[],'areas':[],'templates':[]};status=200
+           elif path=='/api/admin/calendar-counts':
+            a=date.fromisoformat(q['date_from'][0]);b=date.fromisoformat(q['date_to'][0]);assert 0<=(b-a).days<=41;days=[str(a+timedelta(days=i)) for i in range((b-a).days+1)];counts={x:1 for x in days};d={'ok':True,'calendar_version':'ESTATE-CALENDAR-R1-20261201','date_from':str(a),'date_to':str(b),'counts':counts,'total':len(days)};status=200
+            if flags['fail']:d={'ok':False,'error':'mock failed'};status=503
+           elif path=='/api/admin/reservations':
+            ds=q.get('date',[page_today[0]])[0];d={'ok':True,'reservations':[{'id':'qa-1','reservation_date':ds,'reservation_time':'10:00','status':'予約受付','customer':{'id':'qa-c','customer_name':'架空のお客様'},'property':{'property_name':'架空の物件'},'staff':{'staff_name':'架空スタッフ'}}]};status=200
+           elif path=='/api/admin/properties':d={'ok':True,'properties':[]};status=200
+           else: d={'ok':True,'templates':[],'customers':[],'staffs':[]};status=200
+           return r.fulfill(status=status,headers=h,body=json.dumps(d,ensure_ascii=False))
+          page_today=[page.evaluate("new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date())")];page.route('**/*',route);page.goto(base+'/owner.html');page.locator('#adminCodeInput').fill('1234');page.locator('#loginBtn').click();page.wait_for_function("document.getElementById('loadState').textContent==='接続OK'")
+          assert page.locator('#kpiArea button.estate-kpi').count()==4
+          page.locator('#kpiArea button.estate-kpi').first.click();page.wait_for_function("document.querySelector('#estateCalStatus').textContent.includes('1件')&&document.querySelector('#estateCalDetails').textContent.includes('架空のお客様')")
+          assert page.locator('#estateCalGrid .estate-cal-cell').count()==1
+          page.locator('#estateCalMode').select_option('month');page.wait_for_function("document.querySelector('#estateCalStatus').textContent.includes('42件')");assert page.locator('#estateCalGrid .estate-cal-cell').count()==42
+          page.locator('#estateCalGrid .estate-cal-cell').first.click();page.wait_for_function("document.querySelector('#estateCalDetails').textContent.includes('架空のお客様')")
+          assert page.locator('#estateCalDetails button').count()>=5
+          assert page.locator('#estateCalGrid').evaluate('(e)=>e.scrollWidth<=e.clientWidth+2')
+          page.locator('#estateCalMode').select_option('week');page.wait_for_function("document.querySelector('#estateCalStatus').textContent.includes('7件')");assert page.locator('#estateCalGrid .estate-cal-cell').count()==7
+          flags['fail']=True;page.locator('button[onclick="estateLoadCalendar()"]').click();page.wait_for_function("document.querySelector('#estateCalStatus').textContent.includes('取得できません')");assert page.locator('#estateCalGrid .estate-cal-cell:disabled').count()==7;assert '0件' not in page.locator('#estateCalStatus').inner_text()
+          flags['fail']=False;page.locator('button[onclick="estateLoadCalendar()"]').click();page.wait_for_function("document.querySelector('#estateCalStatus').textContent.includes('7件')")
+          page.locator('#estateBackArea button').click();assert page.locator('[data-panel="today"]').is_visible()
+          assert page.locator('#estateGuideLink').get_attribute('href')=='owner-demo.html?view=guide'
+          assert not errors,errors
+          assert all(m=='GET' or p=='/api/admin/login' for m,p,q in requests),requests
+          print(f'PASS {width}x{height}: mock login, KPI navigation, 3 calendar modes, date detail, failed count, back, guide; no real API traffic')
+          ctx.close()
+         browser.close()
+        server.shutdown()
+        print('PASS: mock browser QA; real API evidence separate: user CMD 6/6 on 2026-12-01')
+        ESTATE_R1_EOF
+        cd "$RUNNER_TEMP/estate-r1"
+        node --check calendar.js
+        node test-calendar.cjs
+        cd "$GITHUB_WORKSPACE"
+        cp "$RUNNER_TEMP/estate-r1/calendar.js" calendar.js
+        python "$RUNNER_TEMP/estate-r1/patch.py"
+        rm calendar.js
+        python "$RUNNER_TEMP/estate-r1/qa.py"
+        git diff --check
+    - name: Commit validated owner only
+      shell: bash
+      run: |
+        set -euo pipefail
+        # Refuse to overwrite concurrent edits; only owner.html is committed.
+        test "$(git diff --name-only)" = owner.html
+        test -z "$(git ls-files --others --exclude-standard)"
+        git config user.name 'github-actions[bot]'
+        git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+        git add -- owner.html
+        git commit -m 'ESTATE: connected owner calendar R1, safe demo link and navigation'
+        git push origin HEAD:main
