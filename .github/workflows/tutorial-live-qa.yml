@@ -100,12 +100,37 @@ jobs:
               # some legacy property pages show missing property but header remains
               await entry.click(timeout=12000);assert await page.locator('.es-card').count()==3;assert await page.locator('#estateSupportDialog').is_visible();await page.screenshot(path=str(out/f'{file[:-5]}-popup-{width}.png'));await page.keyboard.press('Escape');results.append({'page':file,'width':width,'entry':1,'popup':True})
              await c.close()
+            (out/'partial.json').write_text(json.dumps(results,ensure_ascii=False,indent=2))
             c=await browser.new_context();page=await c.new_page();await c.route('**/*',local);
             for role in ['owner','staff','customer','member','followup','settings','system']:
              await page.goto(base+'estate-guide.html?role='+role);assert await page.locator('[data-role='+role+']').get_attribute('aria-pressed')=='true';n=await page.locator('#toc button').count();
              for i in range(n):await page.locator(f'#toc [data-item="{i}"]').click();assert await page.locator('#content h2').count()==1
              for k in ['quick','detail']:
-              await page.goto(base+f'estate-manual.html?role={role}&kind={k}');await page.evaluate('window.print=()=>window.__prints=(window.__prints||0)+1');await page.locator('#print').click();assert await page.evaluate('window.__prints')==1;await page.pdf(path=str(out/f'{role}-{k}.pdf'),prefer_css_page_size=True,print_background=True);import fitz;doc=fitz.open(out/f'{role}-{k}.pdf');assert len(doc)==1 if k=='quick' else len(doc)>=1;assert all(abs(pg.rect.width-595.28)<3 and abs(pg.rect.height-841.89)<3 for pg in doc);assert all(len(pg.get_text().strip())>30 for pg in doc);doc[0].get_pixmap(matrix=fitz.Matrix(1,1)).save(out/f'{role}-{k}.png');results.append({'role':role,'manual':k,'pages':len(doc),'print_called':True});doc.close()
+              print(f'MANUAL QA: {role}/{k}',flush=True)
+              await page.goto(base+f'estate-manual.html?role={role}&kind={k}',wait_until='load')
+              await page.locator('#printArea h1').wait_for()
+              assert await page.locator('[data-role='+role+']').get_attribute('aria-pressed')=='true',(role,k,'role selection')
+              assert await page.locator('#'+k).get_attribute('aria-pressed')=='true',(role,k,'manual selection')
+              await page.evaluate("""() => { window.__prints = 0; Object.defineProperty(window,'print',{configurable:true,writable:true,value:()=>{window.__prints++;}}); }""")
+              await page.locator('#print').click()
+              try:
+               await page.wait_for_function('window.__prints === 1',timeout=3000)
+              except Exception:
+               print('PRINT BUTTON FAILED',role,k,await page.evaluate('({count:window.__prints,handler:typeof document.querySelector("#print").onclick,print:typeof window.print})'),flush=True)
+               await page.screenshot(path=str(out/f'{role}-{k}-print-failure.png'))
+               raise
+              assert await page.evaluate('window.__prints')==1,(role,k,'print count')
+              await page.pdf(path=str(out/f'{role}-{k}.pdf'),prefer_css_page_size=True,print_background=True)
+              import fitz
+              with fitz.open(out/f'{role}-{k}.pdf') as doc:
+               pages=len(doc);sizes=[(pg.rect.width,pg.rect.height) for pg in doc];text_counts=[len(pg.get_text().strip()) for pg in doc]
+               print('PDF',role,k,pages,sizes,text_counts,flush=True)
+               for i,pg in enumerate(doc):pg.get_pixmap(matrix=fitz.Matrix(1,1)).save(out/f'{role}-{k}-{i+1}.png')
+               assert (pages==1 if k=='quick' else pages>=1),(role,k,'page count',pages)
+               assert all(abs(w-595.28)<3 and abs(h-841.89)<3 for w,h in sizes),(role,k,'A4',sizes)
+               assert all(n>30 for n in text_counts),(role,k,'PDF text',text_counts)
+               results.append({'role':role,'manual':k,'pages':pages,'print_called':True})
+               (out/'partial.json').write_text(json.dumps(results,ensure_ascii=False,indent=2))
             await browser.close()
            (out/'qa.json').write_text(json.dumps(results,ensure_ascii=False,indent=2))
            print('PASS',len(results),'records')
