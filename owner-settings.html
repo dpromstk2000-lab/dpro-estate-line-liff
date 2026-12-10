@@ -161,6 +161,7 @@
   .demo-top-links{justify-content:flex-start;margin-top:10px}
 }
 </style>
+<link rel="stylesheet" href="estate-support.css?v=r13c">
 </head>
 <body class="operation-demo-page">
   <!-- ESTATE-NEXT-10-CONTRACT-OWNER-SEPARATION-R1 / owner-settings.html -->
@@ -186,7 +187,8 @@
       <a class="nav-link official-demo-link" href="https://dpro-shop.com/systems/estate">公式の機能説明</a>
     </div>
     <div class="side-delete"><button onclick="clearSavedAdminCode()">この端末から管理コードを削除</button></div>
-  </aside>
+  <button type="button" class="estate-support-entry">操作サポート</button>
+</aside>
 
   <div class="main">
     <header class="topbar">
@@ -465,5 +467,7 @@
     async function copyElementText(id){const el=$(id);if(el)await copyText(el.textContent.trim());}
     async function copyText(text){try{await navigator.clipboard.writeText(text);}catch{const ta=document.createElement('textarea');ta.value=text;document.body.appendChild(ta);ta.select();document.execCommand('copy');ta.remove();}toast('コピーしました。');}
   </script>
+<script src="estate-support-data.js?v=r13c"></script>
+<script src="estate-support.js?v=r13c"></script>
 </body>
 </html>

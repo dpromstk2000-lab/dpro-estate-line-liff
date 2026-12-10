@@ -1,59 +1,145 @@
-name: Estate Tutorial R3 Live QA
-
+name: DPRO ESTATE R13C isolated browser QA
 on:
   workflow_dispatch:
-    inputs:
-      base_url:
-        description: Live site base URL
-        required: false
-        default: https://dpromstk2000-lab.github.io/dpro-estate-line-liff/
   push:
-    branches: [main]
+    branches: [estate-r13c-qa, main]
     paths:
-      - 'tutorial.js'
-      - 'tutorial.css'
+      - 'estate-*.js'
+      - 'estate-*.css'
+      - 'estate-guide.html'
+      - 'estate-manual.html'
+      - 'owner*.html'
       - 'index.html'
       - 'member.html'
       - 'followup.html'
-      - 'owner-ipad.html'
-      - 'owner.html'
-      - 'qa/tutorial-live-qa.mjs'
+      - 'system-check.html'
+      - 'property.html'
+      - 'reservation-test.html'
       - '.github/workflows/tutorial-live-qa.yml'
-
 permissions:
   contents: read
-
 jobs:
-  live-qa:
+  isolated-browser:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-python@v5
         with:
-          node-version: '22'
-      - name: Install browser runtime
+          python-version: '3.12'
+      - name: Install isolated QA dependencies
         run: |
-          npm install --no-save playwright@1.55.0
-          npx playwright install --with-deps chromium
-      - name: Wait for live deployment
-        env:
-          TUTORIAL_BASE_URL: ${{ inputs.base_url || 'https://dpromstk2000-lab.github.io/dpro-estate-line-liff/' }}
+          pip install playwright pymupdf
+          python -m playwright install --with-deps chromium
+          sudo apt-get install -y fonts-noto-cjk
+      - name: Test committed files without connecting to production
         run: |
-          for attempt in $(seq 1 30); do
-            if curl --fail --silent "${TUTORIAL_BASE_URL%/}/tutorial.js" | grep -q 'ESTATE R3'; then
-              exit 0
-            fi
-            sleep 10
-          done
-          exit 1
-      - name: Run First10 live QA
-        env:
-          TUTORIAL_BASE_URL: ${{ inputs.base_url || 'https://dpromstk2000-lab.github.io/dpro-estate-line-liff/' }}
-        run: node qa/tutorial-live-qa.mjs
-      - name: Upload QA evidence
+          node --check estate-support.js
+          node --check estate-support-data.js
+          node --check estate-docs.js
+          mkdir -p estate-r13c-qa-evidence
+          python - <<'PYTHON'
+          import asyncio, json, pathlib, subprocess, os, contextlib
+          from playwright.async_api import async_playwright
+          root=pathlib.Path.cwd(); out=pathlib.Path('estate-r13c-qa-evidence');out.mkdir(exist_ok=True)
+          base='https://estate.test/'
+          from urllib.parse import urlsplit
+          import mimetypes
+          async def local(r):
+           if not r.request.url.startswith(base) or r.request.method not in ('GET','HEAD'):return await r.abort()
+           f=root/urlsplit(r.request.url).path.lstrip('/')
+           if f.is_file():return await r.fulfill(path=str(f),content_type=mimetypes.guess_type(str(f))[0] or 'application/octet-stream')
+           return await r.fulfill(status=404,body='not found')
+          async def main():
+           results=[]
+           async with async_playwright() as p:
+            browser=await p.chromium.launch()
+            for width in [1440,768,390,320]:
+             c=await browser.new_context(viewport={'width':width,'height':900 if width>800 else 780},has_touch=width<800,is_mobile=width<800,device_scale_factor=1)
+             external=[];errors=[]
+             async def route(r):
+              if r.request.url.startswith(base):await local(r)
+              else:external.append(r.request.method+' '+r.request.url.split('?')[0]);await r.abort()
+             await c.route('**/*',route)
+             page=await c.new_page();page.set_default_timeout(4000);page.on('pageerror',lambda e:errors.append(str(e)))
+             await page.goto(base+'owner-demo.html');await page.locator('#loginForm button').click();await page.locator('#app:not(.hidden)').wait_for();
+             await page.locator('.estate-support-entry').click();await page.locator('#estateSupportDialog[open]').wait_for();
+             cols=await page.locator('.es-cards').evaluate('(e)=>getComputedStyle(e).gridTemplateColumns.split(" ").length');assert cols==(3 if width>650 else 1),(width,cols)
+             assert await page.locator('.es-card').count()==3;assert await page.locator('.estate-support-entry').count()==1
+             await page.screenshot(path=str(out/f'popup-{width}.png'))
+             await page.keyboard.press('Escape');assert not await page.locator('#estateSupportDialog').is_visible()
+             await page.locator('[data-action=go][data-id=messages]').first.click();await page.locator('#messageText').fill('架空テスト入力');await page.locator('.estate-support-entry').click()
+             async with c.expect_page() as pop:await page.locator('.es-blue').click()
+             guide=await pop.value;await guide.wait_for_load_state();assert 'estate-guide.html?role=owner' in guide.url;assert await guide.locator('[data-role=owner]').get_attribute('aria-pressed')=='true';await guide.close()
+             async with c.expect_page() as pop:await page.locator('.es-yellow').click()
+             man=await pop.value;await man.wait_for_load_state();assert 'estate-manual.html?role=owner' in man.url;await man.close()
+             await page.locator('#esStartTour').click();await page.locator('#estateTour').wait_for();n=0;target=[];overlap=[]
+             while await page.locator('#estateTour').count():
+              n+=1;target.append(await page.locator('#esTarget').inner_text());overlap.append(await page.evaluate('''()=>{let a=document.querySelector('.es-highlight'),b=document.querySelector('#estateTour');if(!a)return null;let x=a.getBoundingClientRect(),y=b.getBoundingClientRect();return Math.max(0,Math.min(x.right,y.right)-Math.max(x.left,y.left))*Math.max(0,Math.min(x.bottom,y.bottom)-Math.max(x.top,y.top))}'''))
+              if n==1:
+               await page.screenshot(path=str(out/f'tour-{width}.png'));h=page.locator('.es-drag');b=await h.bounding_box();await page.mouse.move(b['x']+10,b['y']+10);await page.mouse.down();await page.mouse.move(b['x']+30,b['y']+40);await page.mouse.up()
+               if width in (320,390):
+                cdp=await c.new_cdp_session(page);b=await h.bounding_box();x=b['x']+10;y=b['y']+10;await cdp.send('Input.dispatchTouchEvent',{'type':'touchStart','touchPoints':[{'x':x,'y':y}]});await cdp.send('Input.dispatchTouchEvent',{'type':'touchMove','touchPoints':[{'x':x+12,'y':y+18}]});await cdp.send('Input.dispatchTouchEvent',{'type':'touchCancel','touchPoints':[]});await cdp.detach()
+              await page.locator('[data-tour=next]').click();assert n<20
+             assert all('強調表示' in x for x in target),target;assert await page.locator('#messageText').input_value()=='架空テスト入力';assert not external,(width,external);assert not errors,(width,errors);results.append({'width':width,'cols':cols,'steps':n,'target':target,'overlap':overlap,'external':external,'errors':errors,'state_restored':True})
+             # DEMO customer/member/ staff and other view navigation, login and role selection.
+             for v,r in [('customer','customer'),('member','member'),('staff','staff'),('followups','followup'),('settings','settings'),('system','system')]:
+              await page.goto(base+'owner-demo.html?view='+v+'&supportTour='+r)
+              if r not in ('customer','member'):await page.locator('#loginForm button').click()
+              await page.locator('#estateTour').wait_for(timeout=5000);count=0;resolved=[]
+              while await page.locator('#estateTour').count():
+               count+=1;resolved.append(await page.locator('#esTarget').inner_text());await page.locator('[data-tour=next]').click();assert count<20
+              assert all('強調表示' in x for x in resolved),(r,resolved);assert not external;results.append({'width':width,'role':r,'steps':count,'target':resolved,'external':external.copy()})
+             (out/'partial.json').write_text(json.dumps(results,ensure_ascii=False,indent=2));await c.close()
+            # inspect real pages under network isolation, no auth writes; mobile sidebar must open manually
+            for width in [1440,320]:
+             c=await browser.new_context(viewport={'width':width,'height':800});await c.route('**/*',local);page=await c.new_page()
+             for file in ['owner.html','owner-settings.html','owner-ipad.html','followup.html','index.html','member.html','property.html','reservation-test.html','system-check.html']:
+              await page.goto(base+file,wait_until='domcontentloaded');entry=page.locator('.estate-support-entry');assert await entry.count()==1,file
+              if file in ['owner.html','owner-settings.html'] and width==320:await page.locator('.mobile-menu').first.click()
+              # some legacy property pages show missing property but header remains
+              await entry.click(timeout=12000);assert await page.locator('.es-card').count()==3;assert await page.locator('#estateSupportDialog').is_visible();await page.screenshot(path=str(out/f'{file[:-5]}-popup-{width}.png'));await page.keyboard.press('Escape');results.append({'page':file,'width':width,'entry':1,'popup':True})
+             await c.close()
+            (out/'partial.json').write_text(json.dumps(results,ensure_ascii=False,indent=2))
+            c=await browser.new_context();page=await c.new_page();await c.route('**/*',local);
+            for role in ['owner','staff','customer','member','followup','settings','system']:
+             await page.goto(base+'estate-guide.html?role='+role);assert await page.locator('[data-role='+role+']').get_attribute('aria-pressed')=='true';n=await page.locator('#toc button').count();
+             for i in range(n):await page.locator(f'#toc [data-item="{i}"]').click();assert await page.locator('#content h2').count()==1
+             for k in ['quick','detail']:
+              print(f'MANUAL QA: {role}/{k}',flush=True)
+              await page.goto(base+f'estate-manual.html?role={role}&kind={k}',wait_until='load')
+              await page.locator('#printArea h1').wait_for()
+              assert await page.locator('[data-role='+role+']').get_attribute('aria-pressed')=='true',(role,k,'role selection')
+              assert await page.locator('#'+k).get_attribute('aria-pressed')=='true',(role,k,'manual selection')
+              await page.evaluate("""() => { window.__prints = 0; Object.defineProperty(window,'print',{configurable:true,writable:true,value:()=>{window.__prints++;}}); }""")
+              await page.locator('#print').click()
+              try:
+               await page.wait_for_function('window.__prints === 1',timeout=3000)
+              except Exception:
+               print('PRINT BUTTON FAILED',role,k,await page.evaluate('({count:window.__prints,handler:typeof document.querySelector("#print").onclick,print:typeof window.print})'),flush=True)
+               await page.screenshot(path=str(out/f'{role}-{k}-print-failure.png'))
+               raise
+              assert await page.evaluate('window.__prints')==1,(role,k,'print count')
+              await page.pdf(path=str(out/f'{role}-{k}.pdf'),prefer_css_page_size=True,print_background=True)
+              import fitz
+              with fitz.open(out/f'{role}-{k}.pdf') as doc:
+               pages=len(doc);sizes=[(pg.rect.width,pg.rect.height) for pg in doc];text_counts=[len(pg.get_text().strip()) for pg in doc]
+               print('PDF',role,k,pages,sizes,text_counts,flush=True)
+               for i,pg in enumerate(doc):pg.get_pixmap(matrix=fitz.Matrix(1,1)).save(out/f'{role}-{k}-{i+1}.png')
+               assert (pages==1 if k=='quick' else pages>=1),(role,k,'page count',pages)
+               assert all(abs(w-595.28)<3 and abs(h-841.89)<3 for w,h in sizes),(role,k,'A4',sizes)
+               assert all(n>30 for n in text_counts),(role,k,'PDF text',text_counts)
+               results.append({'role':role,'manual':k,'pages':pages,'print_called':True})
+               (out/'partial.json').write_text(json.dumps(results,ensure_ascii=False,indent=2))
+            await browser.close()
+           (out/'qa.json').write_text(json.dumps(results,ensure_ascii=False,indent=2))
+           print('PASS',len(results),'records')
+          asyncio.run(main())
+          PYTHON
+      - name: Collect evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: estate-tutorial-r3-live-qa
-          path: qa-results/tutorial-r3
+          name: estate-r13c-qa-evidence
+          path: estate-r13c-qa-evidence/
           if-no-files-found: warn

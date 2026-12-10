@@ -117,7 +117,7 @@
   .demo-top-links{justify-content:flex-start;margin-top:10px}
 }
 </style>
-  <link rel="stylesheet" href="tutorial.css?v=estate-tutorial-r3">
+<link rel="stylesheet" href="estate-support.css?v=r13c">
 </head>
 <body class="operation-demo-page">
   <header class="topbar">
@@ -151,7 +151,8 @@
       <button data-panel="cases">案件 <span class="count" id="navCaseCount">0</span></button>
       <button data-panel="vacancy">空室 <span class="count" id="navVacancyCount">0</span></button>
       <button data-panel="messages">LINE</button>
-    </nav>
+    <button type="button" class="estate-support-entry">操作サポート</button>
+</nav>
 
     <section class="panel active" data-panel="today">
       <div class="kpi" id="kpiArea">
@@ -233,7 +234,7 @@
     function extension(){const client=window.DPRO_ESTATE_NEXT4_API;if(!client)throw new Error('案件拡張APIを読み込めません。');return client}
     function setBusy(key,on){if(on)state.busy.add(key);else state.busy.delete(key);document.querySelectorAll(`[data-busy-key="${CSS.escape(key)}"]`).forEach(button=>button.disabled=on)}
     async function runBusy(key,task){if(state.busy.has(key))return;setBusy(key,true);try{return await task()}finally{setBusy(key,false)}}
-    function openPanel(name){document.querySelectorAll('.panel').forEach(panel=>panel.classList.toggle('active',panel.dataset.panel===name));document.querySelectorAll('.nav button').forEach(button=>button.classList.toggle('active',button.dataset.panel===name));localStorage.setItem(PANEL_KEY,name);if(name==='cases')loadCases();if(name==='messages')renderMessageTargets();window.scrollTo({top:0,behavior:'smooth'})}
+    function openPanel(name){document.querySelectorAll('.panel').forEach(panel=>panel.classList.toggle('active',panel.dataset.panel===name));document.querySelectorAll('.nav button[data-panel]').forEach(button=>button.classList.toggle('active',button.dataset.panel===name));localStorage.setItem(PANEL_KEY,name);if(name==='cases')loadCases();if(name==='messages')renderMessageTargets();window.scrollTo({top:0,behavior:'smooth'})}
     async function authenticate(){const code=$('adminCodeInput').value.trim();if(!code){setNotice('管理コードを入力してください。','error');return}state.adminCode=code;try{setNotice('接続を確認しています。');$('connectionLabel').textContent='確認中';await api('/api/admin/login',{method:'POST',body:{code}});state.authenticated=true;localStorage.setItem(STORAGE_KEY,code);await Promise.all([loadDashboard(),loadTemplates()]);const activePanel=document.querySelector('.panel.active')?.dataset.panel;if(activePanel==='cases')await loadCases();if(activePanel==='messages')renderMessageTargets();setNotice('スタッフ画面を表示しました。');$('connectionLabel').textContent='接続OK'}catch(error){state.authenticated=false;$('connectionLabel').textContent='エラー';setNotice(error.message||'管理コードを確認できませんでした。','error')}}
     function clearCode(){localStorage.removeItem(STORAGE_KEY);state.adminCode='';state.authenticated=false;$('adminCodeInput').value='';$('connectionLabel').textContent='未接続';setNotice('この端末に保存した管理コードを削除しました。')}
     async function loadDashboard(){if(!state.authenticated)return;await runBusy('dashboard',async()=>{const data=await api('/api/admin/dashboard');state.dashboard=data;state.reservations=[...(data.today_reservations||[]),...(data.tomorrow_reservations||[])];state.loaded.dashboard=true;renderDashboard();renderMessages()})}
@@ -275,13 +276,14 @@
     async function selectCaseMessage(id,type){if(!state.loaded.cases)await loadCases();state.selectedMessage={kind:'case',id};$('messageType').value=type;openPanel('messages');renderMessageTargets()}
     function caseDialogToLine(){const id=$('caseId').value;if(!id){toast('先に案件を保存してください。','error');return}$('caseDialog').close();selectCaseMessage(id,$('caseDocumentsStatus').value==='完了'?'intent':'documents')}
     async function copyText(text){try{await navigator.clipboard.writeText(text);toast('文面をコピーしました。')}catch{const area=document.createElement('textarea');area.value=text;document.body.appendChild(area);area.select();document.execCommand('copy');area.remove();toast('文面をコピーしました。')}}
-    document.querySelectorAll('.nav button').forEach(button=>button.addEventListener('click',()=>openPanel(button.dataset.panel)));
+    document.querySelectorAll('.nav button[data-panel]').forEach(button=>button.addEventListener('click',()=>openPanel(button.dataset.panel)));
     document.querySelectorAll('#reservationFilters button').forEach(button=>button.addEventListener('click',()=>{document.querySelectorAll('#reservationFilters button').forEach(item=>item.classList.remove('active'));button.classList.add('active');state.reservationFilter=button.dataset.filter;renderReservations()}));
     document.querySelectorAll('#caseFilters button').forEach(button=>button.addEventListener('click',()=>{document.querySelectorAll('#caseFilters button').forEach(item=>item.classList.remove('active'));button.classList.add('active');state.caseFilter=button.dataset.filter;renderCases()}));
     $('loginBtn').addEventListener('click',authenticate);$('clearCodeBtn').addEventListener('click',clearCode);$('refreshTopBtn').addEventListener('click',async()=>{if(state.authenticated){await loadDashboard();if(state.loaded.cases)await loadCases(true);toast('最新状態へ更新しました。')}});$('reloadCasesBtn').addEventListener('click',()=>loadCases(true));$('closeCaseDialogBtn').addEventListener('click',()=>$('caseDialog').close());$('caseSaveBtn').addEventListener('click',saveCase);$('caseLineBtn').addEventListener('click',caseDialogToLine);$('closeVacancyDialogBtn').addEventListener('click',()=>$('vacancyDialog').close());$('vacancySaveBtn').addEventListener('click',saveVacancy);$('messageType').addEventListener('change',()=>{state.selectedMessage={kind:$('messageType').value==='reservation'?'reservation':'case',id:''};renderMessageTargets()});$('messageTarget').addEventListener('change',buildMessage);$('rebuildMessageBtn').addEventListener('click',buildMessage);$('copyMessageBtn').addEventListener('click',()=>copyText($('messagePreview').value));
     window.updateReservation=updateReservation;window.createFollow=createFollow;window.updateFollowup=updateFollowup;window.openCase=openCase;window.openCaseForReservation=openCaseForReservation;window.openVacancy=openVacancy;window.selectReservationMessage=selectReservationMessage;window.selectCaseMessage=selectCaseMessage;
     document.addEventListener('DOMContentLoaded',async()=>{$('todayLabel').textContent=formatDate(todayYmd());const saved=localStorage.getItem(STORAGE_KEY)||'';const demo=new URLSearchParams(location.search).get(CONFIG.demo?.queryKey||'demo')===(CONFIG.demo?.queryValue||'1');state.adminCode=saved||(demo?CONFIG.demo?.adminCode||'1234':'');$('adminCodeInput').value=state.adminCode;const remembered=localStorage.getItem(PANEL_KEY)||'today';openPanel(['today','followups','cases','vacancy','messages'].includes(remembered)?remembered:'today');if(state.adminCode)await authenticate()});
   </script>
-  <script src="tutorial.js?v=estate-tutorial-r3"></script>
+<script src="estate-support-data.js?v=r13c"></script>
+<script src="estate-support.js?v=r13c"></script>
 </body>
 </html>
