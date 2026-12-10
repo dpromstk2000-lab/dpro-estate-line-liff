@@ -355,6 +355,7 @@
       .preview-row{grid-template-columns:1fr}
     }
   </style>
+<link rel="stylesheet" href="estate-support.css?v=r13c">
 </head>
 <body>
   <header class="hero">
@@ -375,7 +376,8 @@
         <button type="button" onclick="checkReflection()">反映確認</button>
         <a href="owner.html?v=estate-12" target="_blank" rel="noopener">PC管理画面</a>
         <a href="owner-ipad.html?v=estate-12" target="_blank" rel="noopener">iPad画面</a>
-      </nav>
+      <button type="button" class="estate-support-entry">操作サポート</button>
+</nav>
       <div class="summary-grid">
         <div class="summary-card">
           <div class="label">店舗</div>
@@ -1084,5 +1086,7 @@ document.addEventListener("DOMContentLoaded", ()=>{
   updatePreview();
 });
 </script>
+<script src="estate-support-data.js?v=r13c"></script>
+<script src="estate-support.js?v=r13c"></script>
 </body>
 </html>

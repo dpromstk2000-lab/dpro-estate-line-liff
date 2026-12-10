@@ -460,6 +460,7 @@
       .detail-grid{grid-template-columns:1fr}
     }
   </style>
+<link rel="stylesheet" href="estate-support.css?v=r13c">
 </head>
 <body>
   <header class="hero">
@@ -480,7 +481,8 @@
         <button type="button" onclick="copyPropertyUrl()">物件URLコピー</button>
         <a href="index.html?v=estate-next-9">通常予約へ</a>
         <a href="member.html?v=estate-next-9">予約確認へ</a>
-      </nav>
+      <button type="button" class="estate-support-entry">操作サポート</button>
+</nav>
       <div class="summary-grid">
         <div class="summary-card">
           <div class="label">店舗</div>
@@ -1086,5 +1088,7 @@ document.addEventListener("DOMContentLoaded", ()=>{
   loadInitial();
 });
 </script>
+<script src="estate-support-data.js?v=r13c"></script>
+<script src="estate-support.js?v=r13c"></script>
 </body>
 </html>

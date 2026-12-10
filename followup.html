@@ -113,13 +113,13 @@
   .demo-top-links{justify-content:flex-start;margin-top:10px}
 }
 </style>
-  <link rel="stylesheet" href="tutorial.css?v=estate-tutorial-r3">
+<link rel="stylesheet" href="estate-support.css?v=r13c">
 </head>
 <body class="operation-demo-page">\n  <!-- ESTATE-NEXT-10-HOTFIX-FOLLOWUP-AUTH-R2 / 20260725 -->
   <header class="top">
     <div class="wrap top-row">
       <div><small>PUBLIC OPERATION DEMO</small><h1>追客・再相談 操作デモ</h1><p>架空データで、再相談、内見後フォロー、新着物件提案の流れを体験します。</p></div>
-      <div class="demo-top-links"><a class="back" id="ownerBackLink" href="owner.html">オーナー管理へ戻る</a><a class="official-demo-link" href="https://dpro-shop.com/systems/estate">公式の機能説明</a></div>
+      <div class="demo-top-links"><a class="back" id="ownerBackLink" href="owner.html">オーナー管理へ戻る</a><a class="official-demo-link" href="https://dpro-shop.com/systems/estate">公式の機能説明</a><button type="button" class="estate-support-entry">操作サポート</button></div>
     </div>
   </header>
 <section class="operation-demo-banner compact" aria-label="公開操作デモの案内">
@@ -278,6 +278,7 @@
     function clearExclusionForm(){$('excludedPropertyIds').value='';$('excludedAreas').value='';$('excludedKeywords').value='';$('maxRentOverride').value='';$('exclusionMemo').value='';$('exclusionNotice').textContent='入力をクリアしました。保存するまでは反映されません。'}
     async function excludeProperty(propertyId){const customerId=$('proposalCustomerSelect').value;if(!customerId)return;try{const data=await API.getExclusions(state.adminCode,customerId);const row=data.exclusions||{};const ids=[...new Set([...(row.excluded_property_ids||[]),propertyId])];await API.saveExclusions(state.adminCode,{customer_id:customerId,excluded_property_ids:ids,excluded_areas:row.excluded_areas||[],excluded_keywords:row.excluded_keywords||[],max_rent_override:row.max_rent_override??null,memo:row.memo||'',operation_id:API.newOperationId('exclude-property')});toast('この物件を除外条件へ追加しました。');await loadCandidates()}catch(error){toast(error.message,'error')}}
   </script>
-  <script src="tutorial.js?v=estate-tutorial-r3"></script>
+<script src="estate-support-data.js?v=r13c"></script>
+<script src="estate-support.js?v=r13c"></script>
 </body>
 </html>
